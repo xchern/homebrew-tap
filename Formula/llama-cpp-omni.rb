@@ -121,7 +121,7 @@ class LlamaCppOmni < Formula
   end
 
   test do
-    output = shell_output("#{bin}/llama-omni-server --version")
+    output = shell_output("#{bin}/llama-omni-server --version 2>&1")
     assert_match "93d0246", output unless build.head?
   end
 end
