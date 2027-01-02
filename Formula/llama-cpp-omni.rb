@@ -17,21 +17,20 @@
 #   - Real .dylib files -> @loader_path
 #   - Ad-hoc sign all modified Mach-O binaries: `codesign --force --sign - <file>`
 class LlamaCppOmni < Formula
-  desc "MiniCPM-o 5.5 dedicated llama.cpp-omni engine & CLI tools (not mainline llama.cpp)"
+  desc "MiniCPM-o 5.5 llama.cpp-omni engine and CLI tools (not mainline)"
   homepage "https://github.com/tc-mb/llama.cpp-omni"
-  version "b428"
-  license "MIT"
-
   url "https://github.com/xchern/homebrew-tap/releases/download/llama-cpp-omni-b428/llama-cpp-omni-b428-93d0246-minicpm-macos-arm64.tar.gz"
+  version "b428"
   sha256 "652d7f9c6fe98ae6b8bc2f5c49036ff55715c0e110714b6fb388fefb1242a2db"
+  license "MIT"
 
   head do
     url "https://github.com/tc-mb/llama.cpp-omni.git", branch: "master"
     depends_on "cmake" => :build
   end
 
-  depends_on :macos
   depends_on arch: :arm64
+  depends_on :macos
 
   # llama-tts collides with upstream Homebrew `llama.cpp`; dylibs are isolated in libexec/lib/.
   conflicts_with "llama.cpp", because: "both install llama-tts"
@@ -71,7 +70,14 @@ class LlamaCppOmni < Formula
         end
       end
 
-      relocate_macho_rpaths(libexec/"bin", libexec/"lib")
+      Dir.glob("#{libexec}/bin/*").each do |exe|
+        rewrite_rpath(exe, "@executable_path/../lib")
+      end
+      Dir.glob("#{libexec}/lib/*.dylib").each do |lib|
+        next if File.symlink?(lib)
+
+        rewrite_rpath(lib, "@loader_path")
+      end
     else
       libexec.install "bin", "lib"
       pkgshare.install "BUILD_INFO.txt" if File.exist?("BUILD_INFO.txt")
@@ -82,25 +88,13 @@ class LlamaCppOmni < Formula
     end
   end
 
-  def relocate_macho_rpaths(bin_dir, lib_dir)
-    Dir.glob("#{bin_dir}/*").each do |exe|
-      rewrite_rpath(exe, "@executable_path/../lib")
-    end
-    Dir.glob("#{lib_dir}/*.dylib").each do |lib|
-      next if File.symlink?(lib)
-
-      rewrite_rpath(lib, "@loader_path")
-    end
-  end
-
   def rewrite_rpath(path, new_rpath)
-    old_rpaths = Utils.safe_popen_read("otool", "-l", path)
-                      .scan(/cmd LC_RPATH.*?path (.+?) \(offset/m)
-                      .flatten
-    old_rpaths.each do |rp|
-      system "install_name_tool", "-delete_rpath", rp, path
+    macho = MachO.open(path)
+    macho.rpaths.each do |rp|
+      macho.delete_rpath(rp)
     end
-    system "install_name_tool", "-add_rpath", new_rpath, path
+    macho.add_rpath(new_rpath)
+    macho.write!
     system "codesign", "--force", "--sign", "-", path
   end
 
