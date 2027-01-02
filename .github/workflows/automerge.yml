@@ -1,0 +1,73 @@
+name: automerge
+
+on:
+  workflow_run:
+    workflows:
+      - brew test-bot
+    types:
+      - completed
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  automerge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: automerge-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Merge eligible bot pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          pr_json="$(gh api "repos/${REPO}/commits/${HEAD_SHA}/pulls")"
+
+          pr_number="$(
+            jq -r \
+              --arg head_sha "$HEAD_SHA" \
+              --arg repo "$REPO" \
+              '
+                map(select(
+                  .state == "open" and
+                  .draft == false and
+                  .merged_at == null and
+                  .head.sha == $head_sha and
+                  .base.ref == "main" and
+                  .head.repo.full_name == $repo and
+                  (
+                    .user.login == "dependabot[bot]" or
+                    (.user.login == "github-actions[bot]" and (.head.ref | startswith("bump-")))
+                  )
+                ))
+                | .[0].number // empty
+              ' <<< "$pr_json"
+          )"
+
+          if [[ -z "$pr_number" ]]; then
+            echo "No eligible open bot PR found for ${HEAD_SHA}; skipping."
+            exit 0
+          fi
+
+          echo "Merging eligible PR #${pr_number}..."
+          if ! gh pr merge "$pr_number" --repo "$REPO" --squash --delete-branch; then
+            state="$(gh pr view "$pr_number" --repo "$REPO" --json state --jq .state)"
+            if [[ "$state" == "MERGED" ]]; then
+              echo "PR #${pr_number} was merged (branch deletion skipped or already deleted)."
+            else
+              echo "Failed to merge PR #${pr_number} (state: ${state})." >&2
+              exit 1
+            fi
+          fi

@@ -24,6 +24,11 @@ class LlamaCppOmni < Formula
   sha256 "652d7f9c6fe98ae6b8bc2f5c49036ff55715c0e110714b6fb388fefb1242a2db"
   license "MIT"
 
+  livecheck do
+    url :stable
+    regex(/^llama-cpp-omni-(b\d+)$/i)
+  end
+
   head do
     url "https://github.com/tc-mb/llama.cpp-omni.git", branch: "master"
     depends_on "cmake" => :build
